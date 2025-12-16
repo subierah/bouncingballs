@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Elastic Ball Sandbox</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 20px; }
+  #controls { margin-top: 10px; }
+  .slider { display: flex; align-items: center; margin-bottom: 8px; }
+  .slider label { width: 120px; }
+  canvas { background:#f0f0f0; border:1px solid #999; cursor: crosshair; }
+</style>
+</head>
+<body>
+
+<h2>Elastic Ball Sandbox</h2>
+<canvas id="canvas" width="800" height="500"></canvas>
+
+<div id="controls">
+  <div class="slider">
+    <label for="timestep">Time step (ms):</label>
+    <input type="range" id="timestep" min="5" max="50" value="16">
+    <span id="timestepVal">16</span>
+  </div>
+  <div class="slider">
+    <label for="gravity">Gravity (px/s²):</label>
+    <input type="range" id="gravity" min="0" max="2000" value="500">
+    <span id="gravityVal">500</span>
+  </div>
+  <div class="slider">
+    <label for="elasticity">Elasticity (0‑1):</label>
+    <input type="range" id="elasticity" min="0" max="1" step="0.01" value="0.9">
+    <span id="elasticityVal">0.90</span>
+  </div>
+</div>
+
+<script>
+/* ---------- Configuration ---------- */
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const width = canvas.width;
+const height = canvas.height;
+
+/* ---------- UI Elements ---------- */
+const tsSlider = document.getElementById('timestep');
+const gSlider  = document.getElementById('gravity');
+const eSlider  = document.getElementById('elasticity');
+
+const tsVal = document.getElementById('timestepVal');
+const gVal  = document.getElementById('gravityVal');
+const eVal  = document.getElementById('elasticityVal');
+
+function updateLabels() {
+  tsVal.textContent = tsSlider.value;
+  gVal.textContent  = gSlider.value;
+  eVal.textContent  = parseFloat(eSlider.value).toFixed(2);
+}
+updateLabels();
+
+[tsSlider, gSlider, eSlider].forEach(s => s.addEventListener('input', updateLabels));
+
+/* ---------- Ball definition ---------- */
+class Ball {
+  constructor(x, y, radius = 20) {
+    this.x = x;
+    this.y = y;
+    this.r = radius;
+    this.vx = (Math.random() - 0.5) * 400; // random initial velocity
+    this.vy = (Math.random() - 0.5) * 400;
+    this.mass = radius; // simple mass proportional to size
+    this.color = `hsl(${Math.random()*360},70%,60%)`;
+  }
+
+  draw() {
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.r, 0, Math.PI*2);
+    ctx.fillStyle = this.color;
+    ctx.fill();
+    ctx.strokeStyle = '#333';
+    ctx.stroke();
+  }
+
+  update(dt, gravity, elasticity) {
+    // gravity
+    this.vy += gravity * dt;
+
+    // move
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+
+    // wall collisions
+    if (this.x - this.r < 0) {
+      this.x = this.r;
+      this.vx = Math.abs(this.vx) * elasticity;
+    } else if (this.x + this.r > width) {
+      this.x = width - this.r;
+      this.vx = -Math.abs(this.vx) * elasticity;
+    }
+
+    if (this.y - this.r < 0) {
+      this.y = this.r;
+      this.vy = Math.abs(this.vy) * elasticity;
+    } else if (this.y + this.r > height) {
+      this.y = height - this.r;
+      this.vy = -Math.abs(this.vy) * elasticity;
+    }
+  }
+}
+
+/* ---------- Simulation state ---------- */
+let balls = [];
+
+/* ---------- Collision handling ---------- */
+function resolveCollision(b1, b2, elasticity) {
+  const dx = b2.x - b1.x;
+  const dy = b2.y - b1.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist === 0) return; // avoid divide‑by‑zero
+
+  // overlap?
+  const overlap = b1.r + b2.r - dist;
+  if (overlap > 0) {
+    // normal vector
+    const nx = dx / dist;
+    const ny = dy / dist;
+
+    // separate balls proportionally to mass
+    const totalMass = b1.mass + b2.mass;
+    b1.x -= nx * overlap * (b2.mass / totalMass);
+    b1.y -= ny * overlap * (b2.mass / totalMass);
+    b2.x += nx * overlap * (b1.mass / totalMass);
+    b2.y += ny * overlap * (b1.mass / totalMass);
+
+    // relative velocity
+    const rvx = b2.vx - b1.vx;
+    const rvy = b2.vy - b1.vy;
+    const velAlongNormal = rvx * nx + rvy * ny;
+
+    if (velAlongNormal > 0) return; // moving apart
+
+    // impulse scalar
+    const e = elasticity; // coefficient of restitution
+    const j = -(1 + e) * velAlongNormal / (1 / b1.mass + 1 / b2.mass);
+
+    // apply impulse
+    const impulseX = j * nx;
+    const impulseY = j * ny;
+    b1.vx -= impulseX / b1.mass;
+    b1.vy -= impulseY / b1.mass;
+    b2.vx += impulseX / b2.mass;
+    b2.vy += impulseY / b2.mass;
+  }
+}
+
+/* ---------- Main loop ---------- */
+let lastTime = performance.now();
+
+function loop(now) {
+  const dtSec = (now - lastTime) / 1000; // seconds
+  const dt = parseFloat(tsSlider.value) / 1000; // use user‑defined time step
+  const gravity = parseFloat(gSlider.value);
+  const elasticity = parseFloat(eSlider.value);
+
+  // Clear
+  ctx.clearRect(0, 0, width, height);
+
+  // Update & draw balls
+  for (let i = 0; i < balls.length; i++) {
+    balls[i].update(dt, gravity, elasticity);
+    balls[i].draw();
+  }
+
+  // Pairwise collisions
+  for (let i = 0; i < balls.length; i++) {
+    for (let j = i + 1; j < balls.length; j++) {
+      resolveCollision(balls[i], balls[j], elasticity);
+    }
+  }
+
+  lastTime = now;
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ---------- Interaction ---------- */
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  balls.push(new Ball(x, y));
+});
+</script>
+
+</body>
+</html>
